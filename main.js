@@ -5,414 +5,234 @@ import { io } from 'socket.io-client';
 
 const canvas = document.getElementById('game');
 const { renderer, scene, camera, colliders } = createScene(canvas);
-
-const ARENA_HALF = 200;
-const CAR_LIMIT = ARENA_HALF - 3;
-
-const state = {
-  myRole: null,
-  myCar: null,
-  otherCar: null,
-  speed: 0,
-  maxSpeed: 50,
-  accel: 22,
-  brakeDecel: 45,
-  friction: 6,
-  turnSpeed: 2.0,
-  keys: {},
-  playing: false,
-  isBot: false,
-  botCar: null,
-  roomCode: null,
-  isMobile: /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent),
-  surviveTime: 60,
-  timeLeft: 60,
-  countdown: 3.0,
-  gameStarted: false,
-  gameInitDone: false,
-  spawnSafe: true,
-  spawnSafeTimer: 2.0,
-  otherTargetPos: null,
-  otherTargetRot: 0,
-};
-
-window.addEventListener('keydown', (e) => {
-  state.keys[e.code] = true;
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-});
-window.addEventListener('keyup', (e) => { state.keys[e.code] = false; });
-window.addEventListener('blur', () => state.keys = {});
-
-if (state.isMobile) {
-  const mc = document.getElementById('mobile-controls');
-  if (mc) mc.style.display = 'flex';
-  const bindTouch = (id, key) => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    btn.addEventListener('touchstart', (e) => { e.preventDefault(); state.keys[key] = true; });
-    btn.addEventListener('touchend', (e) => { e.preventDefault(); state.keys[key] = false; });
-    btn.addEventListener('touchcancel', (e) => { e.preventDefault(); state.keys[key] = false; });
-  };
-  bindTouch('btn-up', 'KeyW');
-  bindTouch('btn-down', 'KeyS');
-  bindTouch('btn-left', 'KeyA');
-  bindTouch('btn-right', 'KeyD');
-}
-
 const menu = document.getElementById('menu');
 const hud = document.getElementById('hud');
-const codeInput = document.getElementById('code');
-const msg = document.getElementById('msg');
+const authView = document.getElementById('auth-view');
+const gameView = document.getElementById('game-view');
+const authMessage = document.getElementById('auth-message');
+const gameMessage = document.getElementById('game-message');
 const gameover = document.getElementById('gameover');
-const gameoverText = document.getElementById('gameover-text');
-
-function showMsg(t) { msg.textContent = t; }
-
-const socket = io();
-
-document.getElementById('btnCreate').onclick = () => {
-  const role = document.querySelector('input[name=role]:checked').value;
-  const btn = document.getElementById('btnCreate');
-  btn.disabled = true;
-  socket.emit('createRoom', { role }, ({ code }) => {
-    btn.disabled = false;
-    state.roomCode = code;
-    state.myRole = role;
-    showMsg(`Код: ${code} — ждём игрока. Ваша роль: ${role === 'cop' ? 'Полиция' : 'Преступник'}`);
-    socket.on('start', onStart);
-  });
+const socket = io({ autoConnect: false });
+const API = '/api';
+const state = {
+  profile: null, role: null, roomCode: null, myCar: null, otherCar: null,
+  speed: 0, keys: {}, playing: false, isBot: false, botCar: null,
+  maxSpeed: 50, accel: 22, brakeDecel: 45, friction: 6, turnSpeed: 2,
+  timeLeft: 60, countdown: 3, gameStarted: false, spawnSafe: true,
+  spawnSafeTimer: 2, otherTargetPos: null, otherTargetRot: 0,
+  gameInitDone: false, ended: false,
 };
 
-document.getElementById('btnJoin').onclick = () => {
-  const code = codeInput.value.trim().toUpperCase();
-  const role = document.querySelector('input[name=role]:checked').value;
-  const btn = document.getElementById('btnJoin');
-  btn.disabled = true;
-  socket.emit('joinRoom', { code, role }, (res) => {
-    btn.disabled = false;
-    if (res.error) {
-      showMsg(`❌ ${res.error}`);
-      return;
-    }
-    state.roomCode = code;
-    state.myRole = role;
-    showMsg('Подключено, ждём старта...');
+function setMessage(el, text, isError = false) { el.textContent = text; el.style.color = isError ? '#fca5a5' : ''; }
+function authHeaders() { return { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('chaseToken') || ''}` }; }
+async function api(path, body) {
+  const response = await fetch(`${API}${path}`, { method: body ? 'POST' : 'GET', headers: authHeaders(), ...(body ? { body: JSON.stringify(body) } : {}) });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Не удалось выполнить запрос');
+  return result;
+}
+function showProfile(profile) {
+  state.profile = profile;
+  document.getElementById('player-name').textContent = profile.username;
+  document.getElementById('coin-count').textContent = profile.coins;
+  authView.classList.add('hidden');
+  gameView.classList.remove('hidden');
+  authMessage.textContent = '';
+  renderGarage();
+}
+const upgradeCatalog = [
+  { id: 'engine', title: 'Двигатель', description: 'Максимальная скорость и разгон', price: 100 },
+  { id: 'turbo', title: 'Турбонаддув', description: 'Ещё больше ускорения', price: 140 },
+  { id: 'handling', title: 'Управляемость', description: 'Быстрее повороты', price: 90 },
+];
+function renderGarage() {
+  if (!state.profile) return;
+  const garage = document.getElementById('garage');
+  garage.replaceChildren();
+  for (const item of upgradeCatalog) {
+    const level = state.profile.upgrades?.[item.id] || 0;
+    const row = document.createElement('article');
+    row.className = 'upgrade';
+    const text = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = `${item.title} · ур. ${level}`;
+    const desc = document.createElement('p');
+    desc.textContent = item.description;
+    text.append(title, desc);
+    const button = document.createElement('button');
+    button.className = 'secondary';
+    button.textContent = level >= 5 ? 'Максимум' : `🪙 ${item.price + level * 60}`;
+    button.disabled = level >= 5 || state.profile.coins < item.price + level * 60;
+    button.title = level >= 5 ? 'Улучшение максимального уровня' : 'Купить улучшение';
+    button.addEventListener('click', () => buyUpgrade(item.id));
+    row.append(text, button);
+    garage.append(row);
+  }
+}
+async function buyUpgrade(id) {
+  try { const result = await api('/upgrade', { id }); showProfile(result.profile); setMessage(gameMessage, 'Улучшение установлено!'); }
+  catch (error) { setMessage(gameMessage, error.message, true); }
+}
+async function authenticate(form, endpoint) {
+  const data = Object.fromEntries(new FormData(form));
+  try {
+    setMessage(authMessage, endpoint === '/login' ? 'Выполняется вход…' : 'Создаём аккаунт…');
+    const result = await api(endpoint, data);
+    localStorage.setItem('chaseToken', result.token);
+    showProfile(result.profile);
+    socket.auth = { token: result.token };
+    socket.connect();
+  } catch (error) { setMessage(authMessage, error.message, true); }
+}
+document.getElementById('login-form').addEventListener('submit', e => { e.preventDefault(); authenticate(e.currentTarget, '/login'); });
+document.getElementById('register-form').addEventListener('submit', e => { e.preventDefault(); authenticate(e.currentTarget, '/register'); });
+document.getElementById('logout').addEventListener('click', async () => {
+  try { await api('/logout', {}); } catch {}
+  localStorage.removeItem('chaseToken'); socket.disconnect(); state.profile = null;
+  gameView.classList.add('hidden'); authView.classList.remove('hidden'); setMessage(authMessage, 'Вы вышли из аккаунта.');
+});
+async function restoreSession() {
+  const token = localStorage.getItem('chaseToken');
+  if (!token) return;
+  try { const { profile } = await api('/me'); showProfile(profile); socket.auth = { token }; socket.connect(); }
+  catch { localStorage.removeItem('chaseToken'); }
+}
+restoreSession();
+
+const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+if (isMobile) document.getElementById('mobile-controls').hidden = false;
+window.addEventListener('keydown', e => { state.keys[e.code] = true; if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { state.keys[e.code] = false; });
+window.addEventListener('blur', () => { state.keys = {}; });
+for (const [id, key] of [['btn-up','KeyW'],['btn-down','KeyS'],['btn-left','KeyA'],['btn-right','KeyD']]) {
+  const button = document.getElementById(id);
+  for (const eventName of ['pointerdown']) button.addEventListener(eventName, e => { e.preventDefault(); state.keys[key] = true; });
+  for (const eventName of ['pointerup','pointercancel','pointerleave']) button.addEventListener(eventName, () => { state.keys[key] = false; });
+}
+function selectedRole() { return document.querySelector('input[name=role]:checked').value; }
+function requireSocket() {
+  if (!state.profile || !socket.connected) { setMessage(gameMessage, 'Сначала войдите в аккаунт и дождитесь подключения к серверу.', true); return false; }
+  return true;
+}
+document.getElementById('btnCreate').addEventListener('click', () => {
+  if (!requireSocket()) return;
+  socket.emit('createRoom', { role: selectedRole() }, result => {
+    if (!result || result.error) return setMessage(gameMessage, result?.error || 'Не удалось создать комнату', true);
+    state.roomCode = result.code; state.role = selectedRole();
+    setMessage(gameMessage, `Код комнаты: ${result.code}. Отправь его другу и дождись подключения.`);
   });
-  socket.on('start', onStart);
-};
-
-document.getElementById('btnBot').onclick = () => {
-  const role = document.querySelector('input[name=role]:checked').value;
-  socket.emit('playBot', { role }, ({ code }) => {
-    state.roomCode = code;
-    state.myRole = role;
-    state.isBot = true;
-    startGame([{ id: socket.id, role }, { id: 'BOT', role: role === 'cop' ? 'criminal' : 'cop' }]);
+});
+document.getElementById('btnJoin').addEventListener('click', () => {
+  if (!requireSocket()) return;
+  const code = document.getElementById('code').value.trim().toUpperCase();
+  socket.emit('joinRoom', { code, role: selectedRole() }, result => {
+    if (!result || result.error) return setMessage(gameMessage, result?.error || 'Не удалось войти в комнату', true);
+    state.roomCode = code; state.role = selectedRole(); setMessage(gameMessage, 'Подключено! Ожидаем второго игрока…');
   });
-};
-
-document.getElementById('btnRestart').onclick = () => location.reload();
-
-function onStart({ players }) { startGame(players); }
-
+});
+document.getElementById('btnBot').addEventListener('click', () => {
+  if (!requireSocket()) return;
+  state.role = selectedRole();
+  socket.emit('playBot', { role: state.role }, result => {
+    if (!result || result.error) return setMessage(gameMessage, result?.error || 'Не удалось начать игру', true);
+    state.roomCode = result.code; state.isBot = true; startGame(result.players);
+  });
+});
+socket.on('connect_error', () => setMessage(gameMessage, 'Нет связи с игровым сервером. Проверь, что сервер запущен.', true));
+socket.on('start', ({ players }) => startGame(players));
+socket.on('state', snapshot => {
+  if (!state.otherCar || snapshot.id === socket.id || !Number.isFinite(snapshot.x) || !Number.isFinite(snapshot.z)) return;
+  state.otherTargetPos = { x: snapshot.x, z: snapshot.z }; state.otherTargetRot = Number(snapshot.ry) || 0;
+});
+socket.on('matchEnd', ({ winnerRole, reward, profile }) => {
+  if (state.ended) return;
+  state.ended = true; state.playing = false;
+  if (profile) showProfile(profile);
+  const won = winnerRole === state.role;
+  document.getElementById('gameover-text').textContent = won ? '🏆 Победа!' : '🚔 Погоня окончена';
+  document.getElementById('gameover-reward').textContent = won ? `Начислено ${reward} монет 🪙` : 'В следующий раз получится!';
+  gameover.hidden = false; hud.style.display = 'none';
+});
+socket.on('playerLeft', () => { if (state.playing) endWithoutReward('Соперник отключился. Победа не засчитана.'); else setMessage(gameMessage, 'Соперник вышел из комнаты.', true); });
 function startGame(players) {
   if (state.gameInitDone) return;
-  state.gameInitDone = true;
-
-  state.speed = 0;
-  state.keys = {};
-  state.timeLeft = state.surviveTime;
-  state.countdown = 3.0;
-  state.gameStarted = false;
-  state.spawnSafe = true;
-  state.spawnSafeTimer = 2.0;
-  state.otherTargetPos = null;
-
-  menu.style.display = 'none';
-  hud.style.display = 'block';
-  gameover.style.display = 'none';
-  state.playing = true;
-
-  const myColor = state.myRole === 'cop' ? 0x1a3a8a : 0x999999;
-  state.myCar = createCar(myColor, state.myRole === 'cop');
-  scene.add(state.myCar);
-
+  state.gameInitDone = true; state.playing = true; state.ended = false; state.speed = 0;
+  state.timeLeft = 60; state.countdown = 3; state.gameStarted = false; state.spawnSafe = true; state.spawnSafeTimer = 2; state.otherTargetPos = null;
+  state.maxSpeed = 50 + (state.profile.upgrades.engine || 0) * 4;
+  state.accel = 22 + (state.profile.upgrades.engine || 0) * 2 + (state.profile.upgrades.turbo || 0) * 3;
+  state.turnSpeed = 2 + (state.profile.upgrades.handling || 0) * 0.18;
+  menu.hidden = true; hud.style.display = 'block'; gameover.hidden = true;
+  const me = players.find(p => p.id === socket.id);
+  state.role = me?.role || state.role;
+  state.myCar = createCar(state.role === 'cop' ? 0x1a3a8a : 0x999999, state.role === 'cop'); scene.add(state.myCar);
   const other = players.find(p => p.id !== socket.id);
-  if (other) {
-    const otherColor = other.role === 'cop' ? 0x1a3a8a : 0x999999;
-    state.otherCar = createCar(otherColor, other.role === 'cop');
-    scene.add(state.otherCar);
-    if (other.id === 'BOT') state.botCar = state.otherCar;
-  }
-
-  // Спавн в пределах арены
-  if (state.myRole === 'cop') {
-    state.myCar.position.set(-30, 0, 60);
-    state.myCar.rotation.y = Math.PI;
-    if (state.otherCar) {
-      state.otherCar.position.set(30, 0, -60);
-      state.otherCar.rotation.y = 0;
-    }
-  } else {
-    state.myCar.position.set(30, 0, -60);
-    state.myCar.rotation.y = 0;
-    if (state.otherCar) {
-      state.otherCar.position.set(-30, 0, 60);
-      state.otherCar.rotation.y = Math.PI;
-    }
-  }
-
-  socket.on('state', (s) => {
-    if (!state.gameStarted) return;
-    if (s.x !== undefined && Number.isFinite(s.x) && Number.isFinite(s.z)) {
-      state.otherTargetPos = { x: s.x, z: s.z };
-      state.otherTargetRot = s.ry;
-    }
-  });
-
-  socket.on('playerLeft', () => {
-    showMsg('Соперник вышел');
-    state.playing = false;
-  });
-
-  animate();
+  if (other) { state.otherCar = createCar(other.role === 'cop' ? 0x1a3a8a : 0x999999, other.role === 'cop'); scene.add(state.otherCar); if (other.id === 'BOT') state.botCar = state.otherCar; }
+  if (state.role === 'cop') { state.myCar.position.set(-30,0,60); state.myCar.rotation.y = Math.PI; if (state.otherCar) { state.otherCar.position.set(30,0,-60); state.otherCar.rotation.y=0; } }
+  else { state.myCar.position.set(30,0,-60); state.myCar.rotation.y=0; if (state.otherCar) { state.otherCar.position.set(-30,0,60); state.otherCar.rotation.y=Math.PI; } }
 }
-
 function updateCar(dt) {
   if (!state.myCar) return;
-  const k = state.keys;
-
-  const forward = k['KeyW'] || k['ArrowUp'];
-  const back = k['KeyS'] || k['ArrowDown'];
-
-  if (forward) {
-    state.speed += state.accel * dt;
-  } else if (back) {
-    if (state.speed > 0) state.speed -= state.brakeDecel * dt;
-    else state.speed -= state.accel * 0.5 * dt;
-  } else {
-    const decel = state.friction * dt * Math.sign(state.speed);
-    if (Math.abs(decel) > Math.abs(state.speed)) state.speed = 0;
-    else state.speed -= decel;
-  }
-
-  state.speed = Math.max(-state.maxSpeed * 0.4, Math.min(state.maxSpeed, state.speed));
-
-  const turn = (k['KeyA'] || k['ArrowLeft'] ? 1 : 0) - (k['KeyD'] || k['ArrowRight'] ? 1 : 0);
-  if (Math.abs(state.speed) > 0.5) {
-    state.myCar.rotation.y += turn * state.turnSpeed * dt * Math.sign(state.speed);
-  }
-
-  const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(state.myCar.quaternion);
-  const nextPos = state.myCar.position.clone().addScaledVector(dir, state.speed * dt);
-
-  // Коллизия со стенами и препятствиями
-  const carBox = new THREE.Box3().setFromCenterAndSize(
-    new THREE.Vector3(nextPos.x, 0.75, nextPos.z),
-    new THREE.Vector3(2, 1.5, 4)
-  );
-
-  let blocked = false;
-  for (const box of colliders) {
-    if (carBox.intersectsBox(box)) { blocked = true; break; }
-  }
-
-  if (blocked) {
-    state.speed = -state.speed * 0.35;
-  } else {
-    state.myCar.position.copy(nextPos);
-  }
-
-  // Абсолютные границы (защита от вылета)
-  state.myCar.position.x = THREE.MathUtils.clamp(state.myCar.position.x, -CAR_LIMIT, CAR_LIMIT);
-  state.myCar.position.z = THREE.MathUtils.clamp(state.myCar.position.z, -CAR_LIMIT, CAR_LIMIT);
-
-  // Мигалка
-  if (state.myCar.userData.bar) {
-    const t = performance.now() / 300;
-    const isRed = Math.sin(t) > 0;
-    const color = isRed ? 0xff0000 : 0x0000ff;
-    state.myCar.userData.bar.material.color.setHex(color);
-    state.myCar.userData.bar.material.emissive.setHex(color);
-    if (state.myCar.userData.glow) {
-      state.myCar.userData.glow.color.setHex(color);
-    }
-  }
+  const k=state.keys;
+  if(k.KeyW||k.ArrowUp) state.speed+=state.accel*dt;
+  else if(k.KeyS||k.ArrowDown) { if(state.speed>0) state.speed-=state.brakeDecel*dt; else state.speed-=state.accel*.5*dt; }
+  else { const drag=state.friction*dt*Math.sign(state.speed); state.speed=Math.abs(drag)>Math.abs(state.speed)?0:state.speed-drag; }
+  state.speed=THREE.MathUtils.clamp(state.speed,-state.maxSpeed*.4,state.maxSpeed);
+  const turn=(k.KeyA||k.ArrowLeft?1:0)-(k.KeyD||k.ArrowRight?1:0);
+  if(Math.abs(state.speed)>.5) state.myCar.rotation.y+=turn*state.turnSpeed*dt*Math.sign(state.speed);
+  const direction=new THREE.Vector3(0,0,1).applyQuaternion(state.myCar.quaternion);
+  const next=state.myCar.position.clone().addScaledVector(direction,state.speed*dt);
+  const box=new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(next.x,.75,next.z),new THREE.Vector3(2,1.5,4));
+  if(colliders.some(c=>box.intersectsBox(c))) state.speed=-state.speed*.3; else state.myCar.position.copy(next);
+  state.myCar.position.x=THREE.MathUtils.clamp(state.myCar.position.x,-195,195); state.myCar.position.z=THREE.MathUtils.clamp(state.myCar.position.z,-195,195);
+  const bar=state.myCar.userData.bar;
+  if(bar){const color=Math.sin(performance.now()/180)>0?0xff273b:0x1689ff;bar.material.color.setHex(color);bar.material.emissive.setHex(color);if(state.myCar.userData.glow)state.myCar.userData.glow.color.setHex(color);}
 }
-
-function botWouldHit(pos) {
-  const box = new THREE.Box3().setFromCenterAndSize(
-    new THREE.Vector3(pos.x, 0.75, pos.z),
-    new THREE.Vector3(2.5, 1.5, 4.5)
-  );
-  for (const col of colliders) {
-    if (box.intersectsBox(col)) return true;
-  }
-  return false;
+function updateBot(dt) {
+  if(!state.botCar||!state.myCar) return;
+  const bot=state.botCar, botRole=state.role==='cop'?'criminal':'cop';
+  const toPlayer=new THREE.Vector3().subVectors(state.myCar.position,bot.position); toPlayer.y=0;
+  const dist=toPlayer.length(); if(dist<.01)return; toPlayer.normalize();
+  const direction=botRole==='cop'?toPlayer:toPlayer.clone().negate();
+  // Bot evades buildings and remains inside the arena.
+  const step=direction.clone().multiplyScalar((state.maxSpeed*.72)*dt);
+  let next=bot.position.clone().add(step);
+  const box=new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(next.x,.75,next.z),new THREE.Vector3(2.5,1.5,4.5));
+  if(colliders.some(c=>box.intersectsBox(c))){const left=new THREE.Vector3(-direction.z,0,direction.x);next=bot.position.clone().addScaledVector(left,step.length());}
+  bot.position.x=THREE.MathUtils.clamp(next.x,-195,195);bot.position.z=THREE.MathUtils.clamp(next.z,-195,195);
+  bot.rotation.y=Math.atan2(direction.x,direction.z);
 }
-
-function updateOtherCar(dt) {
-  if (!state.otherCar) return;
-
-  if (state.isBot) {
-    if (!state.gameStarted) return;
-    const bot = state.otherCar;
-    const botRole = state.myRole === 'cop' ? 'criminal' : 'cop';
-    const target = state.myCar.position;
-
-    const toPlayer = new THREE.Vector3().subVectors(target, bot.position);
-    toPlayer.y = 0;
-    const distToPlayer = toPlayer.length();
-    toPlayer.normalize();
-
-    // Ограничение дистанции
-    const MAX_DISTANCE = 70;
-    if (distToPlayer > MAX_DISTANCE) {
-      const forcedDir = toPlayer.clone();
-      const step = 15 * dt;
-      const testPos = bot.position.clone().addScaledVector(forcedDir, step);
-      if (!botWouldHit(testPos)) bot.position.copy(testPos);
-      const lookAt = new THREE.Vector3().addVectors(bot.position, forcedDir);
-      bot.rotation.y = Math.atan2(lookAt.x - bot.position.x, lookAt.z - bot.position.z);
-      return;
-    }
-
-    const desiredDir = botRole === 'criminal' ? toPlayer.clone().negate() : toPlayer.clone();
-    const botSpeed = state.maxSpeed * 0.85;
-    const step = botSpeed * dt;
-
-    const testPos = bot.position.clone().addScaledVector(desiredDir, step * 1.5);
-    if (botWouldHit(testPos)) {
-      const left = new THREE.Vector3(-desiredDir.z, 0, desiredDir.x);
-      const right = new THREE.Vector3(desiredDir.z, 0, -desiredDir.x);
-      const leftPos = bot.position.clone().addScaledVector(left, step * 2);
-      const rightPos = bot.position.clone().addScaledVector(right, step * 2);
-
-      let finalDir = null;
-      if (!botWouldHit(leftPos)) finalDir = left.clone().lerp(desiredDir, 0.3).normalize();
-      else if (!botWouldHit(rightPos)) finalDir = right.clone().lerp(desiredDir, 0.3).normalize();
-      else finalDir = desiredDir.clone().negate();
-      desiredDir.lerp(finalDir, 0.5).normalize();
-    }
-
-    if (botWouldHit(bot.position)) {
-      for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 4) {
-        const testX = bot.position.x + Math.cos(angle) * 15;
-        const testZ = bot.position.z + Math.sin(angle) * 15;
-        if (!botWouldHit(new THREE.Vector3(testX, 0.75, testZ))) {
-          bot.position.x = testX;
-          bot.position.z = testZ;
-          break;
-        }
-      }
-    }
-
-    bot.position.addScaledVector(desiredDir, step);
-
-    // Абсолютные границы для бота
-    bot.position.x = THREE.MathUtils.clamp(bot.position.x, -CAR_LIMIT, CAR_LIMIT);
-    bot.position.z = THREE.MathUtils.clamp(bot.position.z, -CAR_LIMIT, CAR_LIMIT);
-
-    const lookAt = new THREE.Vector3().addVectors(bot.position, desiredDir);
-    bot.rotation.y = Math.atan2(lookAt.x - bot.position.x, lookAt.z - bot.position.z);
-  } else {
-    if (state.otherTargetPos) {
-      const targetX = state.otherTargetPos.x;
-      const targetZ = state.otherTargetPos.z;
-      const lerpFactor = 0.15;
-      state.otherCar.position.x += (targetX - state.otherCar.position.x) * lerpFactor;
-      state.otherCar.position.z += (targetZ - state.otherCar.position.z) * lerpFactor;
-
-      const targetRot = state.otherTargetRot;
-      const diff = ((targetRot - state.otherCar.rotation.y + Math.PI) % (2 * Math.PI)) - Math.PI;
-      state.otherCar.rotation.y += diff * 0.2;
-    }
-  }
+function updateOther(dt) {
+  if(!state.otherCar) return;
+  if(state.isBot){updateBot(dt);return;}
+  if(state.otherTargetPos){state.otherCar.position.x+=(state.otherTargetPos.x-state.otherCar.position.x)*Math.min(1,dt*10);state.otherCar.position.z+=(state.otherTargetPos.z-state.otherCar.position.z)*Math.min(1,dt*10);const diff=Math.atan2(Math.sin(state.otherTargetRot-state.otherCar.rotation.y),Math.cos(state.otherTargetRot-state.otherCar.rotation.y));state.otherCar.rotation.y+=diff*Math.min(1,dt*10);}
 }
-
-function handleCollisionAndCapture() {
-  if (!state.myCar || !state.otherCar || !state.playing) return;
-
-  const dx = state.myCar.position.x - state.otherCar.position.x;
-  const dz = state.myCar.position.z - state.otherCar.position.z;
-  const dist = Math.sqrt(dx * dx + dz * dz);
-
-  const CAPTURE_DIST = 6.0;
-
-  if (state.gameStarted && !state.spawnSafe && dist < CAPTURE_DIST) {
-    const iAmCop = state.myRole === 'cop';
-    if (iAmCop) endGame('👮 Вы поймали преступника! Победа полиции.');
-    else endGame('🚔 Вас поймали! Победа полиции.');
-    return;
-  }
-
-  const HARD_PUSH = 3.0;
-  if (dist < HARD_PUSH && dist > 0.01) {
-    const nx = dx / dist;
-    const nz = dz / dist;
-    const overlap = HARD_PUSH - dist;
-    state.myCar.position.x += nx * overlap;
-    state.myCar.position.z += nz * overlap;
-    state.speed = 0;
-  }
-}
-
-function endGame(text) {
-  state.playing = false;
-  gameoverText.textContent = text;
-  gameover.style.display = 'flex';
-  hud.textContent = 'Игра окончена';
-}
-
-let last = performance.now();
-function animate() {
-  requestAnimationFrame(animate);
-  const now = performance.now();
-  const dt = Math.min((now - last) / 1000, 0.05);
-  last = now;
-
-  if (state.playing && state.myCar) {
-    if (!state.gameStarted) {
-      state.countdown -= dt;
-      hud.textContent = `Старт через ${Math.max(1, Math.ceil(state.countdown))}...`;
-      if (state.countdown <= 0) state.gameStarted = true;
-    } else {
-      if (state.spawnSafe) {
-        state.spawnSafeTimer -= dt;
-        if (state.spawnSafeTimer <= 0) state.spawnSafe = false;
-      }
-
-      updateCar(dt);
-      updateOtherCar(dt);
-      handleCollisionAndCapture();
-
-      if (state.myRole === 'criminal') {
-        state.timeLeft -= dt;
-        if (state.timeLeft <= 0) endGame('🏃 Вы продержались! Победа преступника.');
-      }
-
-      let hudText = `Скорость: ${Math.round(Math.abs(state.speed))}`;
-      if (state.myRole === 'criminal') hudText += ` | Продержитесь: ${Math.max(0, state.timeLeft).toFixed(1)}с`;
-      else hudText += ` | Поймайте преступника`;
-      if (state.spawnSafe) hudText += ' | ⚠️ Защита';
-      hud.textContent = hudText;
+function endWithoutReward(text){state.playing=false;state.ended=true;document.getElementById('gameover-text').textContent=text;document.getElementById('gameover-reward').textContent='';gameover.hidden=false;hud.style.display='none';}
+document.getElementById('btnRestart').addEventListener('click', () => {
+  if(state.myCar)scene.remove(state.myCar);if(state.otherCar)scene.remove(state.otherCar);
+  state.myCar=null;state.otherCar=null;state.botCar=null;state.playing=false;state.isBot=false;state.roomCode=null;state.gameInitDone=false;
+  gameover.hidden=true;menu.hidden=false;hud.style.display='none';setMessage(gameMessage,'');
+});
+let last=performance.now();
+function animate(){requestAnimationFrame(animate);const now=performance.now();const dt=Math.min((now-last)/1000,.05);last=now;
+  if(state.playing&&state.myCar){
+    if(!state.gameStarted){state.countdown-=dt;hud.innerHTML=`Старт через <strong>${Math.max(1,Math.ceil(state.countdown))}</strong>…`;if(state.countdown<=0)state.gameStarted=true;}
+    else{
+      if(state.spawnSafe){state.spawnSafeTimer-=dt;if(state.spawnSafeTimer<=0)state.spawnSafe=false;}
+      updateCar(dt);updateOther(dt);
+      if(state.role==='criminal')state.timeLeft-=dt;
+      const distance=state.otherCar?state.myCar.position.distanceTo(state.otherCar.position):Infinity;
+      const status=state.role==='criminal'?`Продержитесь: ${Math.max(0,state.timeLeft).toFixed(0)}с`:'Поймайте преступника';
+      hud.innerHTML=`Скорость: <strong>${Math.round(Math.abs(state.speed))}</strong> · ${status}${state.spawnSafe?' · Защита':''}`;
+      const payload={x:state.myCar.position.x,z:state.myCar.position.z,ry:state.myCar.rotation.y};
+      if(state.isBot&&state.botCar){payload.botX=state.botCar.position.x;payload.botZ=state.botCar.position.z;}
+      if(state.roomCode&&state.gameStarted)socket.emit('state',payload);
+      // Immediate local feedback; the server decides and awards the result.
+      if(!state.spawnSafe&&state.role==='cop'&&distance<6) socket.emit('checkCapture');
     }
-
-    const cameraOffset = new THREE.Vector3(0, 6, -12).applyQuaternion(state.myCar.quaternion);
-    const targetCamPos = new THREE.Vector3().addVectors(state.myCar.position, cameraOffset);
-    camera.position.lerp(targetCamPos, 0.15);
-    camera.lookAt(state.myCar.position.clone().add(new THREE.Vector3(0, 1, 0)));
-
-    if (!state.isBot && state.roomCode && state.gameStarted) {
-      socket.emit('state', {
-        x: state.myCar.position.x,
-        z: state.myCar.position.z,
-        ry: state.myCar.rotation.y,
-      });
-    }
+    const offset=new THREE.Vector3(0,7,-14).applyQuaternion(state.myCar.quaternion);
+    camera.position.lerp(state.myCar.position.clone().add(offset),Math.min(1,dt*5));camera.lookAt(state.myCar.position.clone().add(new THREE.Vector3(0,1,0)));
   }
-
-  renderer.render(scene, camera);
+  renderer.render(scene,camera);
 }
-
-hud.style.display = 'none';
+animate();
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));});
