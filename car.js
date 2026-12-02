@@ -1,130 +1,76 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 export function createCar(color, isCop = false) {
-  const group = new THREE.Group();
+  const car = new THREE.Group();
+  const visual = new THREE.Group();
+  car.add(visual);
+  car.userData.visualRoot = visual;
+  car.userData.isCop = isCop;
+  const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.68, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.16 });
+  const trim = new THREE.MeshStandardMaterial({ color: 0x111820, metalness: 0.35, roughness: 0.5 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xc6d0d8, metalness: 0.95, roughness: 0.18 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x142a3b, metalness: 0.28, roughness: 0.12, clearcoat: 1, transparent: true, opacity: 0.94 });
+  const tire = new THREE.MeshStandardMaterial({ color: 0x101215, roughness: 0.92 });
+  const headlight = new THREE.MeshStandardMaterial({ color: 0xfff4d0, emissive: 0xffd879, emissiveIntensity: 1.6, roughness: 0.2 });
+  const taillight = new THREE.MeshStandardMaterial({ color: 0xd20c22, emissive: 0x9e0015, emissiveIntensity: 1.8, roughness: 0.25 });
 
-  // Кузов
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color,
-    metalness: 0.7,
-    roughness: 0.35,
-  });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(2, 0.7, 4.2), bodyMat);
-  body.position.y = 0.55;
-  body.castShadow = true;
-  body.receiveShadow = true;
-  group.add(body);
-
-  // Нижняя юбка
-  const skirtMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
-  const skirt = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.2, 4.25), skirtMat);
-  skirt.position.y = 0.25;
-  skirt.castShadow = true;
-  group.add(skirt);
-
-  // Капот
-  const hoodMat = new THREE.MeshStandardMaterial({ color, metalness: 0.8, roughness: 0.3 });
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.15, 1.2), hoodMat);
-  hood.position.set(0, 0.95, 1.4);
-  hood.castShadow = true;
-  group.add(hood);
-
-  // Багажник
-  const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.15, 1), hoodMat);
-  trunk.position.set(0, 0.95, -1.6);
-  trunk.castShadow = true;
-  group.add(trunk);
-
-  // Кабина (стёкла)
-  const cabinMat = new THREE.MeshStandardMaterial({
-    color: 0x0a0a0a,
-    metalness: 0.9,
-    roughness: 0.15,
-    transparent: true,
-    opacity: 0.85,
-  });
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.65, 1.9), cabinMat);
-  cabin.position.set(0, 1.35, -0.1);
-  cabin.castShadow = true;
-  group.add(cabin);
-
-  // Крыша
-  const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(1.65, 0.1, 1.95),
-    new THREE.MeshStandardMaterial({ color, metalness: 0.8, roughness: 0.3 })
-  );
-  roof.position.set(0, 1.7, -0.1);
-  roof.castShadow = true;
-  group.add(roof);
-
-  // Фары
-  const headlightMat = new THREE.MeshStandardMaterial({
-    color: 0xffffee,
-    emissive: 0xffffee,
-    emissiveIntensity: 1.2,
-  });
-  for (const x of [-0.7, 0.7]) {
-    const light = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.1), headlightMat);
-    light.position.set(x, 0.75, 2.1);
-    group.add(light);
+  function add(geometry, material, position, parent = visual, castShadow = true) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(...position);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+  function rounded(w, h, d, radius = 0.08) {
+    return new RoundedBoxGeometry(w, h, d, 3, radius);
   }
 
-  // Задние фонари
-  const tailMat = new THREE.MeshStandardMaterial({
-    color: 0xff0000,
-    emissive: 0xff0000,
-    emissiveIntensity: 0.8,
-  });
-  for (const x of [-0.7, 0.7]) {
-    const light = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.1), tailMat);
-    light.position.set(x, 0.75, -2.1);
-    group.add(light);
+  add(rounded(1.98, 0.42, 4.16, 0.13), trim, [0, 0.48, 0]);
+  add(rounded(1.94, 0.52, 3.92, 0.16), paint, [0, 0.72, 0]);
+  add(rounded(1.84, 0.2, 1.24, 0.1), paint, [0, 0.99, 1.28]);
+  add(rounded(1.83, 0.2, 0.82, 0.09), paint, [0, 0.99, -1.52]);
+  add(rounded(2.02, 0.18, 0.18, 0.06), trim, [0, 0.5, 2.08]);
+  add(rounded(2.02, 0.18, 0.18, 0.06), trim, [0, 0.5, -2.08]);
+
+  add(rounded(1.57, 0.68, 1.96, 0.13), glass, [0, 1.28, -0.12], visual, false);
+  add(rounded(1.49, 0.12, 1.68, 0.08), paint, [0, 1.66, -0.13]);
+  for (const x of [-0.78, 0.78]) {
+    add(rounded(0.09, 0.7, 0.1, 0.035), paint, [x, 1.28, 0.76]);
+    add(rounded(0.09, 0.68, 0.1, 0.035), paint, [x, 1.28, -0.95]);
+    add(rounded(0.2, 0.12, 0.24, 0.05), paint, [x * 1.12, 1.24, 0.69]);
   }
 
-  // Колёса
-  const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.35, 16);
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, metalness: 0.9, roughness: 0.2 });
-  const wheelPositions = [
-    [-1, 0.4, 1.4], [1, 0.4, 1.4],
-    [-1, 0.4, -1.4], [1, 0.4, -1.4],
-  ];
+  const wheels = [];
+  const wheelPositions = [[-0.98, 0.4, 1.34], [0.98, 0.4, 1.34], [-0.98, 0.4, -1.34], [0.98, 0.4, -1.34]];
+  const tireGeo = new THREE.CylinderGeometry(0.39, 0.39, 0.34, 28);
+  const rimGeo = new THREE.CylinderGeometry(0.255, 0.255, 0.355, 24);
   for (const [x, y, z] of wheelPositions) {
-    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
-    wheel.rotation.z = Math.PI / 2;
+    const wheel = new THREE.Group();
     wheel.position.set(x, y, z);
-    wheel.castShadow = true;
-    group.add(wheel);
-
-    const rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.22, 0.37, 8),
-      rimMat
-    );
+    visual.add(wheel);
+    const rubber = add(tireGeo, tire, [0, 0, 0], wheel);
+    rubber.rotation.z = Math.PI / 2;
+    const rim = add(rimGeo, chrome, [Math.sign(x) * 0.018, 0, 0], wheel);
     rim.rotation.z = Math.PI / 2;
-    rim.position.set(x, y, z);
-    group.add(rim);
+    wheels.push(wheel);
+  }
+  car.userData.wheels = wheels;
+
+  for (const x of [-0.7, 0.7]) {
+    add(rounded(0.42, 0.13, 0.07, 0.045), headlight, [x, 0.78, 2.02], visual, false);
+    add(rounded(0.42, 0.15, 0.07, 0.045), taillight, [x, 0.78, -2.02], visual, false);
   }
 
-  // Мигалка (если коп)
   if (isCop) {
-    const bar = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.15, 0.35),
-      new THREE.MeshStandardMaterial({
-        color: 0xff0000,
-        emissive: 0xff0000,
-        emissiveIntensity: 3,
-      })
-    );
-    bar.position.set(0, 1.85, -0.1);
-    group.add(bar);
-
-    const glow = new THREE.PointLight(0xff0000, 2, 15);
-    glow.position.set(0, 1.85, -0.1);
-    group.add(glow);
-
-    group.userData.bar = bar;
-    group.userData.glow = glow;
+    add(rounded(1.22, 0.08, 0.35, 0.06), trim, [0, 1.78, -0.12]);
+    const bar = add(rounded(1.08, 0.14, 0.28, 0.06), new THREE.MeshStandardMaterial({
+      color: 0xff2538, emissive: 0xff142b, emissiveIntensity: 2.4, metalness: 0.1, roughness: 0.2,
+    }), [0, 1.88, -0.12]);
+    add(rounded(0.42, 0.12, 0.24, 0.045), new THREE.MeshPhysicalMaterial({ color: 0x8ddcff, emissive: 0x168cff, emissiveIntensity: 1.8 }), [-0.29, 1.89, -0.12]);
+    add(rounded(0.42, 0.12, 0.24, 0.045), new THREE.MeshPhysicalMaterial({ color: 0xffa3a3, emissive: 0xff142b, emissiveIntensity: 1.8 }), [0.29, 1.89, -0.12]);
+    car.userData.bar = bar;
   }
-
-  return group;
+  return car;
 }
